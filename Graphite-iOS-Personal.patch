@@ -60,3 +60,33 @@ index 6444271d..1bf96289 100644
          
          let buildConfig = BuildConfig(baseAppBundleId: baseAppBundleId)
          self.buildConfig = buildConfig
+diff --git a/third-party/td/build-td-bazel.sh b/third-party/td/build-td-bazel.sh
+index fc6f43b1..75ee8ed0 100755
+--- a/third-party/td/build-td-bazel.sh
++++ b/third-party/td/build-td-bazel.sh
+@@ -11,7 +11,7 @@ OPENSSL_DIR="$4"
+ 
+ openssl_crypto_library="${OPENSSL_DIR}/lib/libcrypto.a"
+ options=""
+-options="$options -DOPENSSL_FOUND=1"
++options="$options -DOPENSSL_FOUND=1 -DCCACHE_FOUND=OFF"
+ options="$options -DOPENSSL_CRYPTO_LIBRARY=${openssl_crypto_library}"
+ options="$options -DOPENSSL_INCLUDE_DIR=${OPENSSL_DIR}/src/include"
+ options="$options -DCMAKE_BUILD_TYPE=Release"
+@@ -22,8 +22,8 @@ cd "$BUILD_DIR"
+ # Generate source files
+ mkdir native-build
+ cd native-build
+-cmake -DTD_GENERATE_SOURCE_FILES=ON ../td
+-cmake --build . -- -j$(sysctl -n hw.ncpu)
++cmake -DCCACHE_FOUND=OFF -DTD_GENERATE_SOURCE_FILES=ON ../td
++cmake --build . -- -j$(/usr/sbin/sysctl -n hw.ncpu)
+ cd ..
+ 
+ if [ "$ARCH" = "arm64" ]; then
+@@ -54,4 +54,4 @@ echo "set(CMAKE_SYSTEM_PROCESSOR aarch64)" >> toolchain.cmake
+ echo "set(CMAKE_C_COMPILER $(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang)" >> toolchain.cmake
+ 
+ cmake -G"Unix Makefiles" -DCMAKE_TOOLCHAIN_FILE=toolchain.cmake -DCMAKE_OSX_SYSROOT=${IOS_SYSROOT[0]} ../td $options
+-make tde2e -j$(sysctl -n hw.ncpu)
++make tde2e -j$(/usr/sbin/sysctl -n hw.ncpu)
