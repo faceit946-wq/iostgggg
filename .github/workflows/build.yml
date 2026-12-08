@@ -86,10 +86,20 @@ jobs:
           test "$(xcrun lipo -archs "$RUNNER_TEMP/graphite-executable")" = arm64
           xcrun vtool -show-build "$RUNNER_TEMP/graphite-executable" | grep -Eq 'platform[[:space:]]+IOS$'
 
-      - name: Upload IPA
+      - name: Encrypt IPA for personal download
+        env:
+          IPA_PASSWORD: ${{ secrets.GRAPHITE_IPA_PASSWORD }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          test -n "$IPA_PASSWORD"
+          archiver="$(command -v 7z || command -v 7zz)"
+          "$archiver" a -t7z -mx=0 -mhe=on "-p$IPA_PASSWORD" Graphite-Chat.7z Graphite-Chat.ipa
+          "$archiver" t "-p$IPA_PASSWORD" Graphite-Chat.7z
+
+      - name: Upload encrypted IPA
         uses: actions/upload-artifact@v4
         with:
           name: Graphite-Chat-IPA
-          path: ${{ runner.temp }}/Graphite-Chat.ipa
+          path: ${{ runner.temp }}/Graphite-Chat.7z
           if-no-files-found: error
           retention-days: 7
