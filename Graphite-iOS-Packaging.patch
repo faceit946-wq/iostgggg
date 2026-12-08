@@ -1,0 +1,9 @@
+diff --git a/apple/internal/ios_rules.bzl b/apple/internal/ios_rules.bzl
+index 7d2f703..bd6c813 100644
+--- a/apple/internal/ios_rules.bzl
++++ b/apple/internal/ios_rules.bzl
+@@ -452 +452,3 @@ def _ios_application_impl(ctx):
+-    if platform_prerequisites.platform.is_device:
++    # An unsigned device archive gets its profile during signing after the build.
++    needs_embedded_profile = provisioning_profile != None or "disable_legacy_signing" not in features
++    if platform_prerequisites.platform.is_device and needs_embedded_profile:

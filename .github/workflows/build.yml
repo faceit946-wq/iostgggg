@@ -58,6 +58,7 @@ jobs:
           PY
 
           git apply ../Telegram-iOS-Rust-Graphite.patch ../Graphite-iOS-Personal.patch
+          git -C build-system/bazel-rules/rules_apple apply --unidiff-zero "$PWD/../Graphite-iOS-Packaging.patch"
           cat >> .bazelrc <<'BAZEL'
 
           build --//Telegram:disableProvisioningProfiles
