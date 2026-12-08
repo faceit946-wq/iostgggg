@@ -1,0 +1,546 @@
+diff --git a/submodules/AudioWaveform/BUILD b/submodules/AudioWaveform/BUILD
+index 4ffbb1fa..93793ecb 100644
+--- a/submodules/AudioWaveform/BUILD
++++ b/submodules/AudioWaveform/BUILD
+@@ -1,4 +1,28 @@
+ load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library")
++load("@rules_cc//cc:objc_library.bzl", "objc_library")
++load("@rules_rust//rust:defs.bzl", "rust_static_library", "rust_test")
++
++rust_static_library(
++    name = "audio_waveform_codec",
++    crate_root = "Codec/lib.rs",
++    srcs = ["Codec/lib.rs"],
++    edition = "2024",
++)
++
++rust_test(
++    name = "audio_waveform_codec_test",
++    crate_root = "Codec/lib.rs",
++    srcs = ["Codec/lib.rs"],
++    edition = "2024",
++)
++
++objc_library(
++    name = "AudioWaveformCodec",
++    module_name = "AudioWaveformCodec",
++    enable_modules = True,
++    hdrs = ["Codec/AudioWaveformCodec.h"],
++    deps = [":audio_waveform_codec"],
++)
+ 
+ swift_library(
+     name = "AudioWaveform",
+@@ -10,6 +34,7 @@ swift_library(
+         "-warnings-as-errors",
+     ],
+     deps = [
++        ":AudioWaveformCodec",
+     	"//submodules/AsyncDisplayKit:AsyncDisplayKit",
+ 	"//submodules/Display:Display",
+         "//submodules/LegacyComponents:LegacyComponents",
+diff --git a/submodules/AudioWaveform/Codec/AudioWaveformCodec.h b/submodules/AudioWaveform/Codec/AudioWaveformCodec.h
+new file mode 100644
+index 00000000..22672e0d
+--- /dev/null
++++ b/submodules/AudioWaveform/Codec/AudioWaveformCodec.h
+@@ -0,0 +1,7 @@
++#include <stddef.h>
++#include <stdint.h>
++
++// Buffers must be disjoint. PCM is little-endian 16-bit mono.
++// The caller allocates sample_count * 2 bytes for PCM and ceil(sample_count * 5 / 8) for packed data.
++void tg_audio_waveform_decode(const uint8_t *_Nonnull packed, uint8_t *_Nonnull samples, size_t sample_count);
++void tg_audio_waveform_encode(const uint8_t *_Nonnull samples, uint8_t *_Nonnull packed, size_t sample_count, int32_t peak);
+diff --git a/submodules/AudioWaveform/Codec/lib.rs b/submodules/AudioWaveform/Codec/lib.rs
+new file mode 100644
+index 00000000..412e0526
+--- /dev/null
++++ b/submodules/AudioWaveform/Codec/lib.rs
+@@ -0,0 +1,131 @@
++const SAMPLE_BITS: usize = 5;
++const SAMPLE_MASK: u16 = (1 << SAMPLE_BITS) - 1;
++
++fn packed_len(sample_count: usize) -> usize {
++    sample_count / 8 * SAMPLE_BITS + (sample_count % 8 * SAMPLE_BITS).div_ceil(8)
++}
++
++fn decode(packed: &[u8], samples: &mut [u8]) {
++    let mut bytes = packed.iter().copied();
++    let mut buffer = 0u16;
++    let mut bits = 0;
++    for sample in samples.chunks_exact_mut(2) {
++        if bits < SAMPLE_BITS {
++            buffer |= u16::from(bytes.next().unwrap()) << bits;
++            bits += 8;
++        }
++        sample.copy_from_slice(&(buffer & SAMPLE_MASK).to_le_bytes());
++        buffer >>= SAMPLE_BITS;
++        bits -= SAMPLE_BITS;
++    }
++}
++
++fn encode(samples: &[u8], packed: &mut [u8], peak: i32) {
++    if peak <= 0 {
++        packed.fill(0);
++        return;
++    }
++
++    let mut bytes = packed.iter_mut();
++    let mut buffer = 0u16;
++    let mut bits = 0;
++    for sample in samples.chunks_exact(2) {
++        let magnitude = i32::from(i16::from_le_bytes([sample[0], sample[1]])).abs();
++        let level = (magnitude * i32::from(SAMPLE_MASK) / peak).min(i32::from(SAMPLE_MASK));
++        buffer |= (level as u16) << bits;
++        bits += SAMPLE_BITS;
++        if bits >= 8 {
++            *bytes.next().unwrap() = buffer as u8;
++            buffer >>= 8;
++            bits -= 8;
++        }
++    }
++    if bits > 0 {
++        *bytes.next().unwrap() = buffer as u8;
++    }
++}
++
++/// # Safety
++/// The pointers must refer to disjoint, valid buffers of the lengths in the C header.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tg_audio_waveform_decode(
++    packed: *const u8,
++    samples: *mut u8,
++    sample_count: usize,
++) {
++    let packed = unsafe { std::slice::from_raw_parts(packed, packed_len(sample_count)) };
++    let samples = unsafe { std::slice::from_raw_parts_mut(samples, sample_count * 2) };
++    decode(packed, samples);
++}
++
++/// # Safety
++/// The pointers must refer to disjoint, valid buffers of the lengths in the C header.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tg_audio_waveform_encode(
++    samples: *const u8,
++    packed: *mut u8,
++    sample_count: usize,
++    peak: i32,
++) {
++    let samples = unsafe { std::slice::from_raw_parts(samples, sample_count * 2) };
++    let packed = unsafe { std::slice::from_raw_parts_mut(packed, packed_len(sample_count)) };
++    encode(samples, packed, peak);
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn encoded_bytes_match_the_original_bit_layout() {
++        for count in 0..=160 {
++            let samples: Vec<i16> = (0..count)
++                .map(|index| (index as i16).wrapping_mul(919).wrapping_add(i16::MIN))
++                .collect();
++            let pcm: Vec<u8> = samples.iter().flat_map(|sample| sample.to_le_bytes()).collect();
++            for peak in [1, 31, 512, 10_000, 32_768, i32::MAX] {
++                let mut expected = vec![0; packed_len(samples.len())];
++                for (index, sample) in samples.iter().enumerate() {
++                    let value = (i32::from(*sample).abs() * 31 / peak).min(31) as u8;
++                    for bit in 0..5 {
++                        let offset = index * 5 + bit;
++                        expected[offset / 8] |= ((value >> bit) & 1) << (offset % 8);
++                    }
++                }
++                let mut actual = vec![0xff; expected.len()];
++                unsafe { tg_audio_waveform_encode(pcm.as_ptr(), actual.as_mut_ptr(), count, peak) };
++                assert_eq!(actual, expected, "sample count {count}, peak {peak}");
++            }
++        }
++    }
++
++    #[test]
++    fn decoding_reads_existing_bytes_including_the_final_partial_byte() {
++        for byte_count in 0..=100 {
++            let packed: Vec<u8> = (0..byte_count)
++                .map(|index| (index as u8).wrapping_mul(37).wrapping_add(251))
++                .collect();
++            for count in [byte_count * 8 / 5, byte_count * 8 / 6] {
++                let mut samples = vec![0xff; count * 2];
++                unsafe { tg_audio_waveform_decode(packed.as_ptr(), samples.as_mut_ptr(), count) };
++                for (index, sample) in samples.chunks_exact(2).enumerate() {
++                    let mut expected = 0;
++                    for bit in 0..5 {
++                        let offset = index * 5 + bit;
++                        expected |= ((packed[offset / 8] >> (offset % 8)) & 1) << bit;
++                    }
++                    assert_eq!(sample, [expected, 0]);
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn nonpositive_peak_encodes_silence() {
++        let mut packed = [0xff];
++        encode(&i16::MIN.to_le_bytes(), &mut packed, 0);
++        assert_eq!(packed, [0]);
++        encode(&i16::MAX.to_le_bytes(), &mut packed, -1);
++        assert_eq!(packed, [0]);
++    }
++}
+diff --git a/submodules/AudioWaveform/Sources/AudioWaveform.swift b/submodules/AudioWaveform/Sources/AudioWaveform.swift
+index 10c11652..cc2eaf61 100644
+--- a/submodules/AudioWaveform/Sources/AudioWaveform.swift
++++ b/submodules/AudioWaveform/Sources/AudioWaveform.swift
+@@ -1,85 +1,53 @@
+ import Foundation
+-
+-private func getBits(data: UnsafeRawPointer, length: Int, bitOffset: Int, numBits: Int) -> Int32 {
+-    let normalizedNumBits = Int(pow(2.0, Double(numBits))) - 1
+-    let byteOffset = bitOffset / 8
+-    let normalizedData = data.advanced(by: byteOffset)
+-    let normalizedBitOffset = bitOffset % 8
+-    
+-    var value: Int32 = 0
+-    if byteOffset + 4 > length {
+-        let remaining = length - byteOffset
+-        withUnsafeMutableBytes(of: &value, { (bytes: UnsafeMutableRawBufferPointer) -> Void in
+-            memcpy(bytes.baseAddress!, normalizedData, remaining)
+-        })
+-    } else {
+-        value = normalizedData.assumingMemoryBound(to: Int32.self).pointee
+-    }
+-    return (value >> Int32(normalizedBitOffset)) & Int32(normalizedNumBits)
+-}
+-
+-private func setBits(data: UnsafeMutableRawPointer, bitOffset: Int, numBits: Int, value: Int32) {
+-    let normalizedData = data.advanced(by: bitOffset / 8)
+-    let normalizedBitOffset = bitOffset % 8
+-    
+-    normalizedData.assumingMemoryBound(to: Int32.self).pointee |= value << Int32(normalizedBitOffset)
+-}
++import AudioWaveformCodec
+ 
+ public final class AudioWaveform: Equatable {
+     public let samples: Data
+     public let peak: Int32
+-    
++
+     public init(samples: Data, peak: Int32) {
+         self.samples = samples
+         self.peak = peak
+     }
+-    
++
+     public convenience init(bitstream: Data, bitsPerSample: Int) {
+-        let numSamples = Int(Float(bitstream.count * 8) / Float(bitsPerSample))
+-        var result = Data()
+-        result.count = numSamples * 2
+-        
+-        bitstream.withUnsafeBytes { bytes -> Void in
+-            result.withUnsafeMutableBytes { samples -> Void in
+-                let norm = Int64((1 << bitsPerSample) - 1)
+-                for i in 0 ..< numSamples {
+-                    samples.baseAddress!.assumingMemoryBound(to: Int16.self)[i] = Int16(Int64(getBits(data: bytes.baseAddress!.assumingMemoryBound(to: Int8.self), length: bitstream.count, bitOffset: i * 5, numBits: 5)) * norm / norm)
++        // Telegram packs five bits per sample. Larger widths historically requested a shorter prefix.
++        let numSamples = bitstream.count * 8 / max(5, bitsPerSample)
++        var result = Data(count: numSamples * 2)
++        if numSamples != 0 {
++            bitstream.withUnsafeBytes { bytes in
++                result.withUnsafeMutableBytes { samples in
++                    tg_audio_waveform_decode(
++                        bytes.bindMemory(to: UInt8.self).baseAddress!,
++                        samples.bindMemory(to: UInt8.self).baseAddress!,
++                        numSamples
++                    )
+                 }
+             }
+         }
+-        
++
+         self.init(samples: result, peak: 31)
+     }
+-    
++
+     public func makeBitstream() -> Data {
+         let numSamples = self.samples.count / 2
+-        let bitstreamLength = (numSamples * 5) / 8 + (((numSamples * 5) % 8) == 0 ? 0 : 1)
+-        var result = Data()
+-        result.count = bitstreamLength + 4
+-        
+-        let maxSample: Int32 = self.peak
+-        
+-        self.samples.withUnsafeBytes { rawSamples -> Void in
+-            let samples = rawSamples.baseAddress!.assumingMemoryBound(to: Int16.self)
+-            
+-            result.withUnsafeMutableBytes { rawBytes -> Void in
+-                let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: Int16.self)
+-
+-                for i in 0 ..< numSamples {
+-                    let value: Int32 = min(Int32(31), abs(Int32(samples[i])) * 31 / maxSample)
+-                    if i == 99 {
+-                        assert(true)
+-                    }
+-                    setBits(data: bytes, bitOffset: i * 5, numBits: 5, value: value & Int32(31))
+-                }
++        guard numSamples != 0 else {
++            return Data()
++        }
++        var result = Data(count: (numSamples * 5 + 7) / 8)
++        self.samples.withUnsafeBytes { samples in
++            result.withUnsafeMutableBytes { bytes in
++                tg_audio_waveform_encode(
++                    samples.bindMemory(to: UInt8.self).baseAddress!,
++                    bytes.bindMemory(to: UInt8.self).baseAddress!,
++                    numSamples,
++                    self.peak
++                )
+             }
+         }
+-        
+-        result.count = bitstreamLength
+-        
+         return result
+     }
+-    
++
+     public func subwaveform(from start: Double, to end: Double) -> AudioWaveform {
+         let normalizedStart = max(0.0, min(1.0, start))
+         let normalizedEnd = max(normalizedStart, min(1.0, end))
+diff --git a/submodules/TelegramPresentationData/Sources/DefaultDarkPresentationTheme.swift b/submodules/TelegramPresentationData/Sources/DefaultDarkPresentationTheme.swift
+index afd17e7d..8574773e 100644
+--- a/submodules/TelegramPresentationData/Sources/DefaultDarkPresentationTheme.swift
++++ b/submodules/TelegramPresentationData/Sources/DefaultDarkPresentationTheme.swift
+@@ -338,7 +338,10 @@ public let defaultDarkWallpaperGradientColors: [UIColor] = [
+     UIColor(rgb: 0xf38b58)
+ ]
+ 
+-public func makeDefaultDarkPresentationTheme(extendingThemeReference: PresentationThemeReference? = nil, preview: Bool) -> PresentationTheme {
++public func makeDefaultDarkPresentationTheme(extendingThemeReference: PresentationThemeReference? = nil, preview: Bool, graphite: Bool = false) -> PresentationTheme {
++    let surface = UIColor(rgb: graphite ? 0x17181c : 0x000000)
++    let chrome = UIColor(rgb: graphite ? 0x1d1e23 : 0x1d1d1d)
++    let separator = UIColor(rgb: graphite ? 0x34353c : 0x545458, alpha: 0.55)
+     let rootNavigationBar = PresentationThemeRootNavigationBar(
+         buttonColor: UIColor(rgb: 0xffffff),
+         disabledButtonColor: UIColor(rgb: 0x525252),
+@@ -346,9 +349,9 @@ public func makeDefaultDarkPresentationTheme(extendingThemeReference: Presentati
+         secondaryTextColor: UIColor(rgb: 0xffffff, alpha: 0.5),
+         controlColor: UIColor(rgb: 0x767676),
+         accentTextColor: UIColor(rgb: 0xffffff),
+-        blurredBackgroundColor: UIColor(rgb: 0x1d1d1d, alpha: 0.9),
+-        opaqueBackgroundColor: UIColor(rgb: 0x1d1d1d).mixedWith(UIColor(rgb: 0x000000), alpha: 0.1),
+-        separatorColor: UIColor(rgb: 0x545458, alpha: 0.55),
++        blurredBackgroundColor: chrome.withAlphaComponent(0.9),
++        opaqueBackgroundColor: chrome.mixedWith(UIColor(rgb: 0x000000), alpha: 0.1),
++        separatorColor: separator,
+         badgeBackgroundColor:  UIColor(rgb: 0xffffff),
+         badgeStrokeColor: UIColor(rgb: 0x1c1c1d),
+         badgeTextColor:  UIColor(rgb: 0x000000),
+@@ -362,7 +365,7 @@ public func makeDefaultDarkPresentationTheme(extendingThemeReference: Presentati
+ 
+     let rootTabBar = PresentationThemeRootTabBar(
+         backgroundColor: rootNavigationBar.blurredBackgroundColor,
+-        separatorColor: UIColor(rgb: 0x545458, alpha: 0.55),
++        separatorColor: separator,
+         iconColor: UIColor(rgb: 0xffffff),
+         selectedIconColor: UIColor(rgb: 0xffffff),
+         textColor: UIColor(rgb: 0xffffff),
+@@ -380,7 +383,7 @@ public func makeDefaultDarkPresentationTheme(extendingThemeReference: Presentati
+         inputPlaceholderTextColor: UIColor(rgb: 0x8f8f8f),
+         inputIconColor: UIColor(rgb: 0x8f8f8f),
+         inputClearButtonColor: UIColor(rgb: 0x8f8f8f),
+-        separatorColor: UIColor(rgb: 0x545458, alpha: 0.55)
++        separatorColor: separator
+     )
+ 
+     let intro = PresentationThemeIntro(
+@@ -481,13 +484,13 @@ public func makeDefaultDarkPresentationTheme(extendingThemeReference: Presentati
+     )
+ 
+     let chatList = PresentationThemeChatList(
+-        backgroundColor: UIColor(rgb: 0x000000),
+-        itemSeparatorColor: UIColor(rgb: 0x545458, alpha: 0.55),
+-        itemBackgroundColor: UIColor(rgb: 0x000000),
+-        pinnedItemBackgroundColor: UIColor(rgb: 0x1c1c1d),
+-        itemHighlightedBackgroundColor: UIColor(rgb: 0x121212),
++        backgroundColor: surface,
++        itemSeparatorColor: separator,
++        itemBackgroundColor: surface,
++        pinnedItemBackgroundColor: UIColor(rgb: graphite ? 0x222329 : 0x1c1c1d),
++        itemHighlightedBackgroundColor: UIColor(rgb: graphite ? 0x2a2b32 : 0x121212),
+         pinnedItemHighlightedBackgroundColor: UIColor(rgb: 0x2b2b2c),
+-        itemSelectedBackgroundColor: UIColor(rgb: 0x191919),
++        itemSelectedBackgroundColor: UIColor(rgb: graphite ? 0x2f3038 : 0x191919),
+         titleColor: UIColor(rgb: 0xffffff),
+         secretTitleColor: UIColor(rgb: 0x00b12c),
+         dateTextColor: UIColor(rgb: 0x8d8e93),
+@@ -508,7 +511,7 @@ public func makeDefaultDarkPresentationTheme(extendingThemeReference: Presentati
+         pinnedBadgeColor: UIColor(rgb: 0x767677),
+         pinnedSearchBarColor: UIColor(rgb: 0x272728),
+         regularSearchBarColor: UIColor(rgb: 0x272728),
+-        sectionHeaderFillColor: .black,
++        sectionHeaderFillColor: surface,
+         sectionHeaderTextColor: UIColor(rgb: 0x8d8e93),
+         verifiedIconFillColor: UIColor(rgb: 0xffffff),
+         verifiedIconForegroundColor:  UIColor(rgb: 0x000000),
+@@ -527,7 +530,7 @@ public func makeDefaultDarkPresentationTheme(extendingThemeReference: Presentati
+         incoming: PresentationThemePartedColors(
+             bubble: PresentationThemeBubbleColor(
+                 withWallpaper: PresentationThemeBubbleColorComponents(
+-                    fill: [UIColor(rgb: 0x1D1D1D, alpha: incomingBubbleAlpha)],
++                    fill: [UIColor(rgb: graphite ? 0x25262c : 0x1d1d1d, alpha: graphite ? 1.0 : incomingBubbleAlpha)],
+                     highlightedFill: UIColor(rgb: 0xffffff, alpha: 0.35),
+                     stroke: .clear,
+                     shadow: nil,
+@@ -543,7 +546,7 @@ public func makeDefaultDarkPresentationTheme(extendingThemeReference: Presentati
+                     reactionActiveMediaPlaceholder: UIColor(rgb: 0x000000, alpha: 0.1)
+                 ),
+                 withoutWallpaper: PresentationThemeBubbleColorComponents(
+-                    fill: [UIColor(rgb: 0x1D1D1D, alpha: incomingBubbleAlpha)],
++                    fill: [UIColor(rgb: graphite ? 0x25262c : 0x1d1d1d, alpha: graphite ? 1.0 : incomingBubbleAlpha)],
+                     highlightedFill: UIColor(rgb: 0xffffff, alpha: 0.35),
+                     stroke: .clear,
+                     shadow: nil,
+@@ -664,7 +667,7 @@ public func makeDefaultDarkPresentationTheme(extendingThemeReference: Presentati
+ 
+     let inputPanel = PresentationThemeChatInputPanel(
+         panelBackgroundColor: rootNavigationBar.blurredBackgroundColor,
+-        panelBackgroundColorNoWallpaper: UIColor(rgb: 0x000000),
++        panelBackgroundColorNoWallpaper: surface,
+         panelSeparatorColor: UIColor(rgb: 0x545458, alpha: 0.55),
+         panelControlAccentColor: UIColor(rgb: 0xffffff),
+         panelControlColor: UIColor(rgb: 0xffffff),
+diff --git a/submodules/TelegramPresentationData/Sources/MakePresentationTheme.swift b/submodules/TelegramPresentationData/Sources/MakePresentationTheme.swift
+index 6ee9fac9..c0c75488 100644
+--- a/submodules/TelegramPresentationData/Sources/MakePresentationTheme.swift
++++ b/submodules/TelegramPresentationData/Sources/MakePresentationTheme.swift
+@@ -9,14 +9,15 @@ public func neutralOutgoingBubbleColor(dark: Bool) -> UInt32 {
+     return dark ? 0x2f2f2f : 0xf4f4f4
+ }
+ 
+-/// Only the bubbles are gray: the night half keeps Telegram's blue accent instead of Night's white.
+-private let neutralNightAccentColor = UIColor(rgb: 0x3e88f7)
++/// A muted accent for controls and links over the graphite palette.
++private let neutralNightAccentColor = UIColor(rgb: 0x5c9bff)
++private let neutralNightWallpaper = TelegramWallpaper.color(0x17181c)
+ 
+ private func makeDefaultNeutralPresentationTheme(dark: Bool, extendingThemeReference: PresentationThemeReference?, serviceBackgroundColor: UIColor?, preview: Bool) -> PresentationTheme {
+     let reference = extendingThemeReference ?? .builtin(dark ? .neutralNight : .neutral)
+     let theme: PresentationTheme
+     if dark {
+-        theme = customizeDefaultDarkPresentationTheme(theme: makeDefaultDarkPresentationTheme(extendingThemeReference: reference, preview: preview), editing: true, title: nil, accentColor: neutralNightAccentColor, backgroundColors: [], bubbleColors: [neutralOutgoingBubbleColor(dark: true)], animateBubbleColors: false, wallpaper: .color(0x000000))
++        theme = customizeDefaultDarkPresentationTheme(theme: makeDefaultDarkPresentationTheme(extendingThemeReference: reference, preview: preview, graphite: true), editing: true, title: nil, accentColor: neutralNightAccentColor, backgroundColors: [], bubbleColors: [neutralOutgoingBubbleColor(dark: true)], animateBubbleColors: false, wallpaper: neutralNightWallpaper)
+     } else {
+         theme = customizeDefaultDayTheme(theme: makeDefaultDayPresentationTheme(extendingThemeReference: reference, serviceBackgroundColor: serviceBackgroundColor, day: true, preview: preview), editing: true, title: nil, accentColor: nil, outgoingAccentColor: nil, backgroundColors: [], bubbleColors: [neutralOutgoingBubbleColor(dark: false)], animateBubbleColors: false, serviceBackgroundColor: serviceBackgroundColor)
+     }
+@@ -136,7 +137,7 @@ public func makePresentationTheme(mediaBox: MediaBox, themeReference: Presentati
+             let defaultTheme = makeDefaultPresentationTheme(reference: reference, extendingThemeReference: extendingThemeReference, serviceBackgroundColor: serviceBackgroundColor, preview: preview)
+             // Neutral keeps its gray bubbles under a picked accent, which would otherwise color them.
+             if reference.isNeutral && bubbleColors.isEmpty && accentColor != nil {
+-                let customizedTheme = customizePresentationTheme(defaultTheme, editing: true, accentColor: accentColor, outgoingAccentColor: outgoingAccentColor, backgroundColors: backgroundColors, bubbleColors: [neutralOutgoingBubbleColor(dark: reference == .neutralNight)], animateBubbleColors: animateBubbleColors, wallpaper: wallpaper ?? (reference == .neutralNight ? .color(0x000000) : nil), baseColor: baseColor)
++                let customizedTheme = customizePresentationTheme(defaultTheme, editing: true, accentColor: accentColor, outgoingAccentColor: outgoingAccentColor, backgroundColors: backgroundColors, bubbleColors: [neutralOutgoingBubbleColor(dark: reference == .neutralNight)], animateBubbleColors: animateBubbleColors, wallpaper: wallpaper ?? (reference == .neutralNight ? neutralNightWallpaper : nil), baseColor: baseColor)
+                 theme = neutralizedOutgoingColors(customizedTheme)
+             } else {
+                 theme = customizePresentationTheme(defaultTheme, editing: true, accentColor: accentColor, outgoingAccentColor: outgoingAccentColor, backgroundColors: backgroundColors, bubbleColors: bubbleColors, animateBubbleColors: animateBubbleColors, wallpaper: wallpaper, baseColor: baseColor)
+diff --git a/submodules/TelegramPresentationData/Sources/PresentationData.swift b/submodules/TelegramPresentationData/Sources/PresentationData.swift
+index 48fb69ed..a556ef06 100644
+--- a/submodules/TelegramPresentationData/Sources/PresentationData.swift
++++ b/submodules/TelegramPresentationData/Sources/PresentationData.swift
+@@ -939,7 +939,14 @@ public func defaultPresentationData() -> PresentationData {
+     
+     let chatBubbleCorners = PresentationChatBubbleCorners(settings: themeSettings.chatBubbleSettings)
+     
+-    return PresentationData(strings: defaultPresentationStrings, theme: defaultPresentationTheme, autoNightModeTriggered: false, chatWallpaper: defaultPresentationTheme.chat.defaultWallpaper, chatFontSize: chatFontSize, chatBubbleCorners: chatBubbleCorners, listsFontSize: listsFontSize, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, nameSortOrder: nameSortOrder, reduceMotion: themeSettings.reduceMotion, largeEmoji: themeSettings.largeEmoji)
++    let theme: PresentationTheme
++    if case let .builtin(reference) = themeSettings.currentModeTheme {
++        theme = makeDefaultPresentationTheme(reference: reference, serviceBackgroundColor: defaultServiceBackgroundColor)
++    } else {
++        theme = defaultPresentationTheme
++    }
++
++    return PresentationData(strings: defaultPresentationStrings, theme: theme, autoNightModeTriggered: false, chatWallpaper: theme.chat.defaultWallpaper, chatFontSize: chatFontSize, chatBubbleCorners: chatBubbleCorners, listsFontSize: listsFontSize, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, nameSortOrder: nameSortOrder, reduceMotion: themeSettings.reduceMotion, largeEmoji: themeSettings.largeEmoji)
+ }
+ 
+ public extension PresentationData {
+diff --git a/submodules/TelegramPresentationData/Tests/BubblelessPresentationThemeTests.swift b/submodules/TelegramPresentationData/Tests/BubblelessPresentationThemeTests.swift
+index a11f7f33..7ac3ab80 100644
+--- a/submodules/TelegramPresentationData/Tests/BubblelessPresentationThemeTests.swift
++++ b/submodules/TelegramPresentationData/Tests/BubblelessPresentationThemeTests.swift
+@@ -12,6 +12,7 @@ final class BubblelessPresentationThemeTests: XCTestCase {
+ 
+     private var off: PresentationThemeSettings {
+         var settings = PresentationThemeSettings.defaultSettings
++        settings.theme = .builtin(.dayClassic)
+         settings.chatBubbleSettings.bubbleMode = false
+         return settings
+     }
+diff --git a/submodules/TelegramPresentationData/Tests/BubblelessThemeSettingsTests.swift b/submodules/TelegramPresentationData/Tests/BubblelessThemeSettingsTests.swift
+index 80c3f574..9b184715 100644
+--- a/submodules/TelegramPresentationData/Tests/BubblelessThemeSettingsTests.swift
++++ b/submodules/TelegramPresentationData/Tests/BubblelessThemeSettingsTests.swift
+@@ -21,7 +21,7 @@ final class BubblelessThemeSettingsTests: XCTestCase {
+     func testWithoutBubblesAnUnsetChoiceIsNeutral() {
+         var settings = PresentationThemeSettings.defaultSettings
+         settings.chatBubbleSettings.bubbleMode = false
+-        XCTAssertEqual(settings.currentModeTheme, .builtin(.neutral))
++        XCTAssertEqual(settings.currentModeTheme, .builtin(.neutralNight))
+         settings.theme = .builtin(.day)
+         XCTAssertEqual(settings.currentModeTheme, .builtin(.neutral))
+         settings.theme = .builtin(.night)
+diff --git a/submodules/TelegramPresentationData/Tests/NeutralThemeTests.swift b/submodules/TelegramPresentationData/Tests/NeutralThemeTests.swift
+index ac67ae61..131394c0 100644
+--- a/submodules/TelegramPresentationData/Tests/NeutralThemeTests.swift
++++ b/submodules/TelegramPresentationData/Tests/NeutralThemeTests.swift
+@@ -30,10 +30,12 @@ final class NeutralThemeTests: XCTestCase {
+         XCTAssertEqual(theme.chat.defaultWallpaper, .color(0xffffff))
+     }
+ 
+-    func testNeutralNightIsBlackWithGrayBubbles() {
++    func testNeutralNightHasGraphiteSurfacesWithGrayBubbles() {
+         let theme = makeDefaultPresentationTheme(reference: .neutralNight, serviceBackgroundColor: nil)
+         XCTAssertEqual(theme.chat.message.outgoing.bubble.withoutWallpaper.fill.map(\.rgb), [0x2f2f2f])
+-        XCTAssertEqual(theme.chat.defaultWallpaper, .color(0x000000))
++        XCTAssertEqual(theme.chat.defaultWallpaper, .color(0x17181c))
++        XCTAssertEqual(theme.chatList.backgroundColor.rgb, 0x17181c)
++        XCTAssertEqual(theme.chatList.itemBackgroundColor, theme.chatList.backgroundColor)
+         XCTAssertTrue(theme.overallDarkAppearance)
+         XCTAssertEqual(theme.name, .builtin(.night))
+     }
+diff --git a/submodules/TelegramPresentationData/Tests/PresentationThemeSettingsStorageTests.swift b/submodules/TelegramPresentationData/Tests/PresentationThemeSettingsStorageTests.swift
+index 5628649d..44ff543e 100644
+--- a/submodules/TelegramPresentationData/Tests/PresentationThemeSettingsStorageTests.swift
++++ b/submodules/TelegramPresentationData/Tests/PresentationThemeSettingsStorageTests.swift
+@@ -59,8 +59,18 @@ private func legacyKeys(_ settings: PresentationThemeSettings) -> (theme: Int32,
+ }
+ 
+ final class PresentationThemeSettingsStorageTests: XCTestCase {
+-    func testBubblesOnBytesOfDefaultSettingsAreMasters() {
++    func testDefaultAppearanceIsGraphite() {
+         let settings = PresentationThemeSettings.defaultSettings
++        XCTAssertEqual(settings.currentModeTheme, .builtin(.neutralNight))
++        XCTAssertEqual(settings.currentModeAutomaticThemeSwitchSetting.trigger, .explicitNone)
++        let decoded = EnginePreferencesEntry(settings)!.get(PresentationThemeSettings.self)!
++        XCTAssertEqual(decoded.currentModeTheme, settings.currentModeTheme)
++    }
++
++    func testBubblesOnBytesOfOriginalSettingsAreMasters() {
++        var settings = PresentationThemeSettings.defaultSettings
++        settings.theme = .builtin(.dayClassic)
++        settings.automaticThemeSwitchSetting.trigger = .system
+         #if targetEnvironment(macCatalyst)
+         XCTAssertFalse(settings.useSystemFont)
+         XCTAssertEqual(settings.fontSize, .regular)
+diff --git a/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift b/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift
+index ff7b0c82..08c2c385 100644
+--- a/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift
++++ b/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift
+@@ -721,7 +721,7 @@ public struct PresentationThemeSettings: Codable {
+     #endif
+ 
+     public static var defaultSettings: PresentationThemeSettings {
+-        return PresentationThemeSettings(theme: .builtin(.dayClassic), themePreferredBaseTheme: [:], themeSpecificAccentColors: [:], themeSpecificChatWallpapers: [:], useSystemFont: defaultUseSystemFont, fontSize: .regular, listsFontSize: .regular, chatBubbleSettings: .default, automaticThemeSwitchSetting: AutomaticThemeSwitchSetting(force: false, trigger: .system, theme: .builtin(.night)), largeEmoji: true, reduceMotion: false)
++        return PresentationThemeSettings(theme: .builtin(.neutralNight), themePreferredBaseTheme: [:], themeSpecificAccentColors: [:], themeSpecificChatWallpapers: [:], useSystemFont: defaultUseSystemFont, fontSize: .regular, listsFontSize: .regular, chatBubbleSettings: .default, automaticThemeSwitchSetting: AutomaticThemeSwitchSetting(force: false, trigger: .explicitNone, theme: .builtin(.night)), largeEmoji: true, reduceMotion: false)
+     }
+     
+     public init(theme: PresentationThemeReference, themePreferredBaseTheme: [Int64: TelegramBaseTheme], themeSpecificAccentColors: [Int64: PresentationThemeAccentColor], themeSpecificChatWallpapers: [Int64: TelegramWallpaper], useSystemFont: Bool, fontSize: PresentationFontSize, listsFontSize: PresentationFontSize, chatBubbleSettings: PresentationChatBubbleSettings, automaticThemeSwitchSetting: AutomaticThemeSwitchSetting, largeEmoji: Bool, reduceMotion: Bool) {

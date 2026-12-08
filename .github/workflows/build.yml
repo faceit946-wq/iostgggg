@@ -1,0 +1,95 @@
+name: Build Graphite Chat for iPhone
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 180
+    steps:
+      - name: Check out build files
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check out Telegram-iOS
+        uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Telegram-iOS
+          ref: 4334a025cfdfcbf10ed5d98d5f07914797e7c19f
+          path: telegram-ios
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Configure personal build
+        working-directory: telegram-ios
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          api_id = os.environ.get("TELEGRAM_API_ID", "")
+          api_hash = os.environ.get("TELEGRAM_API_HASH", "")
+          if not re.fullmatch(r"[1-9][0-9]{0,9}", api_id) or int(api_id) >= 2**31:
+              raise SystemExit("Set the TELEGRAM_API_ID GitHub Actions secret from my.telegram.org/apps.")
+          if not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash):
+              raise SystemExit("Set the TELEGRAM_API_HASH GitHub Actions secret from my.telegram.org/apps.")
+
+          config = json.loads(Path("build-system/template_minimal_development_configuration.json").read_text())
+          config.update(
+              bundle_id=f"org.graphitechat.ios.r{os.environ['GITHUB_REPOSITORY_ID']}",
+              api_id=api_id,
+              api_hash=api_hash,
+              # Bazel's configuration requires a team value. The iPhone's final
+              # signature and team are supplied separately during installation.
+              team_id="0000000000",
+              app_specific_url_scheme="graphitechat",
+          )
+          Path(os.environ["RUNNER_TEMP"], "graphite-config.json").write_text(json.dumps(config))
+          PY
+
+          git apply ../Telegram-iOS-Rust-Graphite.patch ../Graphite-iOS-Personal.patch
+          cat >> .bazelrc <<'BAZEL'
+
+          build --//Telegram:disableProvisioningProfiles
+          build --//Telegram:disableExtensions
+          build --features=disable_legacy_signing
+          build --@build_bazel_rules_swift//swift:copt=-DGRAPHITE_PERSONAL_BUILD
+          build --jobs=2
+          BAZEL
+
+          xcode_version="$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')"
+          sudo xcode-select --switch "/Applications/Xcode_${xcode_version}.app/Contents/Developer"
+          xcodebuild -version
+          df -h .
+
+      - name: Build ARM64 iPhone app
+        working-directory: telegram-ios
+        run: |
+          python3 -u build-system/Make/Make.py build \
+            --configurationPath="$RUNNER_TEMP/graphite-config.json" \
+            --xcodeManagedCodesigning \
+            --configuration=release_arm64 \
+            --buildNumber="$GITHUB_RUN_NUMBER"
+          cp bazel-bin/Telegram/Telegram.ipa "$RUNNER_TEMP/Graphite-Chat.ipa"
+          unzip -tq "$RUNNER_TEMP/Graphite-Chat.ipa"
+          unzip -p "$RUNNER_TEMP/Graphite-Chat.ipa" 'Payload/*.app/Telegram' > "$RUNNER_TEMP/graphite-executable"
+          test "$(xcrun lipo -archs "$RUNNER_TEMP/graphite-executable")" = arm64
+          xcrun vtool -show-build "$RUNNER_TEMP/graphite-executable" | grep -Eq 'platform[[:space:]]+IOS$'
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Graphite-Chat-IPA
+          path: ${{ runner.temp }}/Graphite-Chat.ipa
+          if-no-files-found: error
+          retention-days: 7

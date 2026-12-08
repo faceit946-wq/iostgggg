@@ -1,0 +1,62 @@
+diff --git a/Telegram/BUILD b/Telegram/BUILD
+index 50927814..ad1ff0d7 100644
+--- a/Telegram/BUILD
++++ b/Telegram/BUILD
+@@ -1803,7 +1803,7 @@ plist_fragment(
+     <key>CFBundleDevelopmentRegion</key>
+     <string>en</string>
+     <key>CFBundleDisplayName</key>
+-    <string>Telegram</string>
++    <string>Graphite Chat</string>
+     <key>CFBundleIdentifier</key>
+     <string>{telegram_bundle_id}</string>
+     <key>CFBundleName</key>
+diff --git a/submodules/PasscodeCore/Sources/Passcode.swift b/submodules/PasscodeCore/Sources/Passcode.swift
+index 549dd26c..6389d0bb 100644
+--- a/submodules/PasscodeCore/Sources/Passcode.swift
++++ b/submodules/PasscodeCore/Sources/Passcode.swift
+@@ -117,16 +117,21 @@ final class PasscodeKeychain: PasscodeStorage {
+     init(environment: PasscodeEnvironment = .shared) { self.environment = environment }
+ 
+     func query(_ account: String) throws -> [String: Any] {
+-        var query: [String: Any] = [
++        let query: [String: Any] = [
+             kSecClass as String: kSecClassGenericPassword,
+             kSecAttrService as String: try self.service(account),
+             kSecAttrAccount as String: account,
+             kSecAttrSynchronizable as String: false
+         ]
+-        #if !os(macOS)
+-        query[kSecAttrAccessGroup as String] = try account.hasPrefix("biometric.") ? self.environment.privateAccessGroup() : self.environment.sharedAccessGroup()
+-        #endif
++        #if os(macOS) || GRAPHITE_PERSONAL_BUILD
+         return query
++        #else
++        // The extension-enabled build needs explicit shared and private access groups.
++        let accessGroup = try account.hasPrefix("biometric.") ? self.environment.privateAccessGroup() : self.environment.sharedAccessGroup()
++        var groupedQuery = query
++        groupedQuery[kSecAttrAccessGroup as String] = accessGroup
++        return groupedQuery
++        #endif
+     }
+ 
+     private func service(_ account: String) throws -> String {
+diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
+index 6444271d..1bf96289 100644
+--- a/submodules/TelegramUI/Sources/AppDelegate.swift
++++ b/submodules/TelegramUI/Sources/AppDelegate.swift
+@@ -564,7 +564,14 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+         try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService), privateAccessGroup: {
+             BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
+         })
++        #if GRAPHITE_PERSONAL_BUILD
++        // This build has no app extensions. Use the app's own protected sandbox.
++        let maybeAppGroupUrl = try? FileManager.default.url(
++            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
++        )
++        #else
+         let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
++        #endif
+         
+         let buildConfig = BuildConfig(baseAppBundleId: baseAppBundleId)
+         self.buildConfig = buildConfig
