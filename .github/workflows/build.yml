@@ -71,6 +71,8 @@ jobs:
           xcode_version="$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')"
           sudo xcode-select --switch "/Applications/Xcode_${xcode_version}.app/Contents/Developer"
           xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain
+          xcrun --sdk iphoneos metal --version
           df -h .
 
       - name: Build ARM64 iPhone app

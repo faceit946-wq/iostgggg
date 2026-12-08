@@ -52,6 +52,8 @@ workflows:
           build --jobs=4
           BAZEL
           xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain
+          xcrun --sdk iphoneos metal --version
           df -h .
 
       - name: Build and verify the iPhone app
