@@ -1,0 +1,76 @@
+workflows:
+  graphite-iphone:
+    name: Graphite Chat for iPhone
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: '27.1'
+      groups:
+        - telegram
+    scripts:
+      - name: Fetch and configure Telegram-iOS
+        script: |
+          set -euo pipefail
+          git init telegram-ios
+          git -C telegram-ios remote add origin https://github.com/TelegramMessenger/Telegram-iOS.git
+          git -C telegram-ios fetch --depth 1 origin 4334a025cfdfcbf10ed5d98d5f07914797e7c19f
+          git -C telegram-ios checkout --detach FETCH_HEAD
+          cd telegram-ios
+          git submodule update --init --recursive --depth 1 --jobs 4
+          git apply ../Telegram-iOS-Rust-Graphite.patch ../Graphite-iOS-Personal.patch
+
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          api_id = os.environ.get("TELEGRAM_API_ID", "")
+          api_hash = os.environ.get("TELEGRAM_API_HASH", "")
+          if not re.fullmatch(r"[1-9][0-9]{0,9}", api_id) or int(api_id) >= 2**31:
+              raise SystemExit("Set TELEGRAM_API_ID in the Codemagic telegram variable group.")
+          if not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash):
+              raise SystemExit("Set TELEGRAM_API_HASH in the Codemagic telegram variable group.")
+          config = json.loads(Path("build-system/template_minimal_development_configuration.json").read_text())
+          config.update(
+              bundle_id="org.graphitechat.ios.r1489088001",
+              api_id=api_id,
+              api_hash=api_hash,
+              team_id="0000000000",
+              app_specific_url_scheme="graphitechat",
+          )
+          Path(os.environ["TMPDIR"], "graphite-config.json").write_text(json.dumps(config))
+          PY
+
+          cat >> .bazelrc <<'BAZEL'
+
+          build --//Telegram:disableProvisioningProfiles
+          build --//Telegram:disableExtensions
+          build --features=disable_legacy_signing
+          build --@build_bazel_rules_swift//swift:copt=-DGRAPHITE_PERSONAL_BUILD
+          build --jobs=4
+          BAZEL
+          xcodebuild -version
+          df -h .
+
+      - name: Build and verify the iPhone app
+        script: |
+          set -euo pipefail
+          cd telegram-ios
+          python3 -u build-system/Make/Make.py build \
+            --configurationPath="$TMPDIR/graphite-config.json" \
+            --xcodeManagedCodesigning \
+            --configuration=release_arm64 \
+            --buildNumber="${BUILD_NUMBER:-1}"
+          ipa="bazel-bin/Telegram/Telegram.ipa"
+          unzip -tq "$ipa"
+          executable="$TMPDIR/graphite-executable"
+          unzip -p "$ipa" 'Payload/*.app/Telegram' > "$executable"
+          test "$(xcrun lipo -archs "$executable")" = arm64
+          xcrun vtool -show-build "$executable" | grep -Eq 'platform[[:space:]]+IOS$'
+          test -f ../graphite-artifact-recipient.pem
+          mkdir -p ../artifacts
+          openssl cms -encrypt -binary -outform DER -aes-256-cbc \
+            -in "$ipa" -out ../artifacts/Graphite-Chat.ipa.p7m ../graphite-artifact-recipient.pem
+    artifacts:
+      - artifacts/Graphite-Chat.ipa.p7m
