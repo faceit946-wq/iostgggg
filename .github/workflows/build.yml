@@ -9,7 +9,7 @@ permissions:
 jobs:
   build:
     runs-on: macos-26-intel
-    timeout-minutes: 300
+    timeout-minutes: 355
     steps:
       - name: Check out build files
         uses: actions/checkout@v4
@@ -94,6 +94,7 @@ jobs:
           build --features=disable_legacy_signing
           build --@build_bazel_rules_swift//swift:copt=-DGRAPHITE_PERSONAL_BUILD
           build --jobs=4
+          build --keep_going
           BAZEL
 
           xcode_version="$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')"
@@ -101,6 +102,10 @@ jobs:
             sudo xcode-select --switch "/Applications/Xcode_${xcode_version}.app/Contents/Developer"
           fi
           xcodebuild -version
+          if [[ "$(xcrun --sdk iphoneos --show-sdk-version)" == 26.* ]]; then
+            git apply ../Xcode26.patch
+            echo 'build --@build_bazel_rules_swift//swift:copt=-DEXTRAGRAM_SDK26' >> .bazelrc
+          fi
           xcrun --sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
           xcrun --sdk iphoneos metal --version
           df -h .
