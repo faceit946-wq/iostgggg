@@ -71,12 +71,16 @@ final class ExtraLibrary: ObservableObject {
     private let key = "extragram.plugins.v1"
     @Published private(set) var added: [ExtraPlugin]
     @Published private(set) var disabled: Set<String>
-    var all: [ExtraPlugin] { ExtraPlugin.builtins + added }
+    @Published private(set) var pinned: Set<String>
+    var all: [ExtraPlugin] {
+        let plugins = ExtraPlugin.builtins + added
+        return plugins.filter { pinned.contains($0.id) } + plugins.filter { !pinned.contains($0.id) }
+    }
     var enabled: [ExtraPlugin] { all.filter { !disabled.contains($0.id) } }
 
     func available(safe: Bool, query: String) -> [ExtraPlugin] {
-        let plugins = safe ? ExtraPlugin.builtins : all
-        return plugins.filter { !disabled.contains($0.id) &&
+        let builtinIDs = Set(ExtraPlugin.builtins.map(\.id))
+        return enabled.filter { (!safe || builtinIDs.contains($0.id)) &&
             (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.id.contains(query.lowercased())) }
     }
 
@@ -84,6 +88,12 @@ final class ExtraLibrary: ObservableObject {
         self.defaults = defaults
         self.added = (defaults.array(forKey: key) as? [Data] ?? []).compactMap { try? ExtraPlugin.decode($0) }
         self.disabled = Set(defaults.stringArray(forKey: key + ".off") ?? [])
+        self.pinned = Set(defaults.stringArray(forKey: key + ".pins") ?? [])
+    }
+
+    func pin(_ id: String, on: Bool) {
+        if on { pinned.insert(id) } else { pinned.remove(id) }
+        defaults.set(Array(pinned), forKey: key + ".pins")
     }
 
     func toggle(_ id: String, on: Bool) {
@@ -96,15 +106,16 @@ final class ExtraLibrary: ObservableObject {
         let data = try JSONEncoder().encode(plugin)
         let checked = try ExtraPlugin.decode(data)
         let existing = try added.map { try JSONEncoder().encode($0) }
+        toggle(plugin.id, on: false)
         defaults.set(existing + [data], forKey: key)
         added.append(checked)
-        toggle(plugin.id, on: false)
     }
 
     func remove(_ id: String) throws {
         let remaining = added.filter { $0.id != id }
         defaults.set(try remaining.map { try JSONEncoder().encode($0) }, forKey: key)
         added = remaining
+        pin(id, on: false)
         toggle(id, on: true)
     }
 }
