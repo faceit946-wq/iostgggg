@@ -38,8 +38,12 @@ if __name__ == '__main__':
         (ios / 'Assets/Oval.svg').unlink(missing_ok=True)
         build = root / 'Telegram/BUILD'
         old = build.read_text(encoding='utf-8')
-        for field, value in [('CFBundleDisplayName', 'Graphite Chat'), ('CFBundleName', 'Telegram')]:
-            before = f'<key>{field}</key>\n    <string>{value}</string>'
-            assert old.count(before) == 1, (field, old.count(before))
-            old = old.replace(before, before.replace(f'>{value}<', '>extragram<'))
-        build.write_text(old, encoding='utf-8')
+        app = '''<key>CFBundleDisplayName</key>
+    <string>Graphite Chat</string>
+    <key>CFBundleIdentifier</key>
+    <string>{telegram_bundle_id}</string>
+    <key>CFBundleName</key>
+    <string>Telegram</string>'''
+        assert old.count(app) == 1, "Missing Graphite application plist"
+        renamed = app.replace('Graphite Chat', 'extragram').replace('>Telegram<', '>extragram<')
+        build.write_text(old.replace(app, renamed), encoding='utf-8')

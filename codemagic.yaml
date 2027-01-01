@@ -1,6 +1,6 @@
 workflows:
   graphite-iphone:
-    name: Graphite Chat for iPhone
+    name: extragram for iPhone
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
@@ -18,6 +18,8 @@ workflows:
           cd telegram-ios
           git submodule update --init --recursive --depth 1 --jobs 4
           git apply ../Telegram-iOS-Rust-Graphite.patch ../Graphite-iOS-Personal.patch
+          git apply ../Extragram.patch
+          python3 ../prepare.py .
           git -C build-system/bazel-rules/rules_apple apply --unidiff-zero "$PWD/../Graphite-iOS-Packaging.patch"
 
           python3 - <<'PY'
@@ -74,6 +76,6 @@ workflows:
           test -f ../graphite-artifact-recipient.pem
           mkdir -p ../artifacts
           openssl cms -encrypt -binary -outform DER -aes-256-cbc \
-            -in "$ipa" -out ../artifacts/Graphite-Chat.ipa.p7m ../graphite-artifact-recipient.pem
+            -in "$ipa" -out ../artifacts/extragram.ipa.p7m ../graphite-artifact-recipient.pem
     artifacts:
-      - artifacts/Graphite-Chat.ipa.p7m
+      - artifacts/extragram.ipa.p7m

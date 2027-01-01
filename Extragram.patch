@@ -1,0 +1,424 @@
+diff --git a/submodules/ChatListUI/Sources/ChatListController.swift b/submodules/ChatListUI/Sources/ChatListController.swift
+index 044aa75..1837adc 100644
+--- a/submodules/ChatListUI/Sources/ChatListController.swift
++++ b/submodules/ChatListUI/Sources/ChatListController.swift
+@@ -1985,7 +1985,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
+         
+         self.displayNodeDidLoad()
+         
+-        if case .chatList = self.location {
++        if UserDefaults.standard.bool(forKey: "extragram.stories") {
++            self.storiesReady.set(.single(true))
++        } else if case .chatList = self.location {
+             let automaticDownloadNetworkType = context.account.networkType
+             |> map { type -> MediaAutoDownloadNetworkType in
+                 switch type {
+diff --git a/submodules/ChatListUI/Sources/Node/ChatListItem.swift b/submodules/ChatListUI/Sources/Node/ChatListItem.swift
+index fda06c0..9f8f6f7 100644
+--- a/submodules/ChatListUI/Sources/Node/ChatListItem.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListItem.swift
+@@ -3735,7 +3735,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+                 
+                 let timestamp = Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970)
+                 
+-                dateText = stringForRelativeTimestamp(strings: item.presentationData.strings, relativeTimestamp: topIndex.timestamp, relativeTo: timestamp, dateTimeFormat: item.presentationData.dateTimeFormat)
++                dateText = UserDefaults.standard.bool(forKey: "extragram.dates") ? "" : stringForRelativeTimestamp(strings: item.presentationData.strings, relativeTimestamp: topIndex.timestamp, relativeTo: timestamp, dateTimeFormat: item.presentationData.dateTimeFormat)
+             } else {
+                 dateText = ""
+             }
+@@ -3872,7 +3872,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+             }
+             
+             let isMuted = isRemovedFromTotalUnreadCount
+-            if isMuted {
++            if isMuted && !UserDefaults.standard.bool(forKey: "extragram.mute") {
+                 currentMutedIconImage = PresentationResourcesChatList.mutedIcon(item.presentationData.theme)
+             }
+             if item.displayHiddenPeerIcon {
+@@ -4321,7 +4321,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+                             let updatedPresence = EnginePeer.Presence(status: presence.status, lastActivity: 0)
+                             let timestamp = Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970)
+                             let relativeStatus = relativeUserPresenceStatus(updatedPresence, relativeTo: timestamp)
+-                            if case .online = relativeStatus {
++                            if case .online = relativeStatus, !UserDefaults.standard.bool(forKey: "extragram.online") {
+                                 online = true
+                             }
+                             animateOnline = true
+@@ -5927,7 +5927,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
+                     }
+                     
+                     transition.updateFrame(node: strongSelf.separatorNode, frame: CGRect(origin: CGPoint(x: leftSeparatorInset, y: layoutOffset + itemHeight - separatorHeight), size: CGSize(width: params.width - leftSeparatorInset - rightSeparatorInset, height: separatorHeight)))
+-                    strongSelf.separatorNode.isHidden = hideCommunitySeparator
++                    strongSelf.separatorNode.isHidden = hideCommunitySeparator || UserDefaults.standard.bool(forKey: "extragram.lines")
+                     if let inlineNavigationLocation = item.interaction.inlineNavigationLocation {
+                         strongSelf.updateSeparatorAlpha(transition: transition, inlineNavigationProgress: inlineNavigationLocation.progress)
+                     } else {
+diff --git a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
+index 9b8d11d..ffd8bea 100644
+--- a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
++++ b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
+@@ -909,7 +909,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+             let isSimulator = false
+             #endif
+             let isIpad = LegacyCameraImpl.shared.isIpad
+-            let cameraCellBranch = mediaPickerCameraCellBranch(
++            let cameraCellBranch: MediaPickerCameraCellBranch = UserDefaults.standard.bool(forKey: "extragram.camera") ? .none : mediaPickerCameraCellBranch(
+                 flagOn: controller.context.routesToChatMediaEditorV2(.inlineCameraCell) && controller.preparedCompletion != nil && controller.opensChatCameraWithHolder,
+                 subject: cameraCellSubject,
+                 isIpad: isIpad,
+diff --git a/submodules/TelegramCore/Sources/Network/MultipartFetch.swift b/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
+index 75d6f4f..f38d8c9 100644
+--- a/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
++++ b/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
+@@ -585,7 +585,7 @@ private final class MultipartFetchManager {
+                 self.parallelParts = 4 * 4
+             } else {
+                 self.defaultPartSize = 512 * 1024
+-                self.parallelParts = 8
++                self.parallelParts = UserDefaults.standard.bool(forKey: "extragram.download") ? 12 : 8
+             }
+         } else {
+             self.parallelParts = 1
+diff --git a/submodules/TelegramPresentationData/Sources/MakePresentationTheme.swift b/submodules/TelegramPresentationData/Sources/MakePresentationTheme.swift
+index c0c7548..abb0223 100644
+--- a/submodules/TelegramPresentationData/Sources/MakePresentationTheme.swift
++++ b/submodules/TelegramPresentationData/Sources/MakePresentationTheme.swift
+@@ -10,7 +10,15 @@ public func neutralOutgoingBubbleColor(dark: Bool) -> UInt32 {
+ }
+ 
+ /// A muted accent for controls and links over the graphite palette.
+-private let neutralNightAccentColor = UIColor(rgb: 0x5c9bff)
++private var neutralNightAccentColor: UIColor {
++    switch UserDefaults.standard.integer(forKey: "extragram.accent") {
++    case 1: return UIColor(rgb: 0xff5666)
++    case 2: return UIColor(rgb: 0x42dbc0)
++    case 3: return UIColor(rgb: 0xb69aff)
++    case 4: return UIColor(rgb: 0xffba57)
++    default: return UIColor(rgb: 0x5c9bff)
++    }
++}
+ private let neutralNightWallpaper = TelegramWallpaper.color(0x17181c)
+ 
+ private func makeDefaultNeutralPresentationTheme(dark: Bool, extendingThemeReference: PresentationThemeReference?, serviceBackgroundColor: UIColor?, preview: Bool) -> PresentationTheme {
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
+index 6013f52..6132b92 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
+@@ -1624,10 +1624,11 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+         let replyRecognizer = ChatSwipeToReplyRecognizer(target: self, action: #selector(self.swipeToReplyGesture(_:)))
+         if let item = self.item {
+             let _ = item
+-            replyRecognizer.allowBothDirections = false//!item.context.sharedContext.immediateExperimentalUISettings.unidirectionalSwipeToReply
+-            self.view.disablesInteractiveTransitionGestureRecognizer = false//!item.context.sharedContext.immediateExperimentalUISettings.unidirectionalSwipeToReply
++            replyRecognizer.allowBothDirections = UserDefaults.standard.bool(forKey: "extragram.both") && !UserDefaults.standard.bool(forKey: "extragram.noSwipe")
++            self.view.disablesInteractiveTransitionGestureRecognizer = UserDefaults.standard.bool(forKey: "extragram.both") && !UserDefaults.standard.bool(forKey: "extragram.noSwipe")
+         }
+         replyRecognizer.shouldBegin = { [weak self, weak replyRecognizer] in
++            if UserDefaults.standard.bool(forKey: "extragram.noSwipe") { return false }
+             if let strongSelf = self, let item = strongSelf.item {
+                 if strongSelf.selectionNode != nil {
+                     return false
+@@ -4475,8 +4476,8 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+         strongSelf.authorNameColor = authorNameColor
+         strongSelf.authorRank = authorRank
+         
+-        strongSelf.replyRecognizer?.allowBothDirections = false//!item.context.sharedContext.immediateExperimentalUISettings.unidirectionalSwipeToReply
+-        strongSelf.view.disablesInteractiveTransitionGestureRecognizer = false//!item.context.sharedContext.immediateExperimentalUISettings.unidirectionalSwipeToReply
++        strongSelf.replyRecognizer?.allowBothDirections = UserDefaults.standard.bool(forKey: "extragram.both") && !UserDefaults.standard.bool(forKey: "extragram.noSwipe")
++        strongSelf.view.disablesInteractiveTransitionGestureRecognizer = UserDefaults.standard.bool(forKey: "extragram.both") && !UserDefaults.standard.bool(forKey: "extragram.noSwipe")
+         
+         var animation = animation
+         if strongSelf.mainContextSourceNode.isExtractedToContextPreview {
+@@ -6683,6 +6684,10 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+         switch recognizer.state {
+         case .ended:
+             if let (gesture, location) = recognizer.lastRecognizedGestureAndLocation, let item = self.item {
++                if case .doubleTap = gesture, UserDefaults.standard.bool(forKey: "extragram.double") {
++                    self.mainContainerNode.cancelGesture()
++                    return
++                }
+                 if let action = self.gestureRecognized(gesture: gesture, location: location, recognizer: nil) {
+                     if case .doubleTap = gesture {
+                         self.mainContainerNode.cancelGesture()
+@@ -8200,6 +8205,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
+             leftOffset = -10.0
+             swipeOffset = 60.0
+         }
++        if UserDefaults.standard.bool(forKey: "extragram.short") { swipeOffset *= 0.65 }
+         
+         switch recognizer.state {
+             case .began:
+diff --git a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenStories.swift b/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenStories.swift
+index 2e1ee6e..1c35c85 100644
+--- a/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenStories.swift
++++ b/submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenStories.swift
+@@ -700,7 +700,7 @@ extension ChatListV2Screen {
+         }
+         let ordered = EngineStorySubscriptions(accountItem: raw.accountItem, items: items, hasMoreToken: raw.hasMoreToken)
+         self.shared.fixedStoryOrder = items.map(\.peer.id)
+-        if shouldDisplayStoriesInChatListHeader(storySubscriptions: raw, isHidden: isArchive) {
++        if !UserDefaults.standard.bool(forKey: "extragram.stories"), shouldDisplayStoriesInChatListHeader(storySubscriptions: raw, isHidden: isArchive) {
+             self.shared.storySubscriptions = ordered
+             self.shared.storiesShown = true
+         } else {
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+index e0f1b15..b034788 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift
+@@ -1314,7 +1314,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
+             smallTitleAttributes = MultiScaleTextState.Attributes(font: Font.medium(28.0), color: .white, shadowColor: titleShadowColor)
+             
+             if self.isSettings, case let .user(user) = peer {
+-                var subtitle = formatPhoneNumber(context: self.context, number: user.phone ?? "")
++                var subtitle = UserDefaults.standard.bool(forKey: "extragram.phone") ? "••••••" : formatPhoneNumber(context: self.context, number: user.phone ?? "")
+                 
+                 if let mainUsername = user.addressName, !mainUsername.isEmpty {
+                     subtitle = "\(subtitle) • @\(mainUsername)"
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
+index 7dcf0dc..9e973f3 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift
+@@ -180,7 +180,7 @@ func infoItems(
+             ))
+         }
+         
+-        if let phone = user.phone {
++        if let phone = user.phone, !(user.id == context.account.peerId && UserDefaults.standard.bool(forKey: "extragram.phone")) {
+             let formattedPhone = formatPhoneNumber(context: context, number: phone)
+             let label: String
+             if formattedPhone.hasPrefix("+888 ") {
+@@ -976,6 +976,14 @@ func infoItems(
+     }
+     
+     var result: [(AnyHashable, [PeerInfoScreenItem])] = []
++    if UserDefaults.standard.bool(forKey: "extragram.ids"), let peer = data.peer {
++        let value = String(peer.id.id._internalGetInt64Value())
++        items[.peerInfo]!.append(PeerInfoScreenLabeledValueItem(id: -9001, label: "ID", text: value, textColor: .accent, action: { _, _ in
++            UIPasteboard.general.string = value
++        }, longTapAction: nil, contextAction: nil, requestLayout: { animated in
++            interaction.requestLayout(animated)
++        }))
++    }
+     for section in InfoSection.allCases {
+         if let sectionItems = items[section], !sectionItems.isEmpty {
+             result.append((section, sectionItems))
+diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
+index db6637d..2d84937 100644
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
+@@ -90,7 +90,7 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
+                 interaction.openSettings(.premiumManagement)
+             }))
+         } else if settings.suggestPhoneNumberConfirmation, case let .user(peer) = data.peer {
+-            let phoneNumber = formatPhoneNumber(context: context, number: peer.phone ?? "")
++            let phoneNumber = UserDefaults.standard.bool(forKey: "extragram.phone") ? "••••••" : formatPhoneNumber(context: context, number: peer.phone ?? "")
+             items[.phone]!.append(PeerInfoScreenInfoItem(id: 0, title: presentationData.strings.Settings_CheckPhoneNumberTitle(phoneNumber).string, text: .markdown(presentationData.strings.Settings_CheckPhoneNumberText), linkAction: { link in
+                 if case .tap = link {
+                     interaction.openFaq(presentationData.strings.Settings_CheckPhoneNumberFAQAnchor)
+@@ -367,7 +367,15 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
+     }))
+     
+     var result: [(AnyHashable, [PeerInfoScreenItem])] = []
++    items[.advanced]!.insert(PeerInfoScreenDisclosureItem(id: 9001, text: "extragram", icon: PresentationResourcesSettings.appearance, action: {
++        if #available(iOS 15.0, *) {
++            ExtraPanel.show(from: context.sharedContext.mainWindow?.viewController?.view.window?.rootViewController)
++        }
++    }), at: 0)
+     for section in SettingsSection.allCases {
++        if section == .wallet && UserDefaults.standard.bool(forKey: "extragram.wallet") { continue }
++        if section == .apps && UserDefaults.standard.bool(forKey: "extragram.apps") { continue }
++        if section == .support && UserDefaults.standard.bool(forKey: "extragram.support") { continue }
+         if let sectionItems = items[section], !sectionItems.isEmpty {
+             result.append((section, sectionItems))
+         }
+@@ -484,7 +492,7 @@ func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, conte
+     }
+     
+     if case let .user(user) = data.peer {
+-        items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPhoneNumber, label: .text(user.phone.flatMap({ formatPhoneNumber(context: context, number: $0) }) ?? ""), text: presentationData.strings.Settings_PhoneNumber, icon: PresentationResourcesSettings.recentCalls, action: {
++        items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPhoneNumber, label: .text(UserDefaults.standard.bool(forKey: "extragram.phone") ? "••••••" : user.phone.flatMap({ formatPhoneNumber(context: context, number: $0) }) ?? ""), text: presentationData.strings.Settings_PhoneNumber, icon: PresentationResourcesSettings.recentCalls, action: {
+             interaction.openSettings(.phoneNumber)
+         }))
+     }
+diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift
+index fe873b2..5f7b250 100644
+--- a/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift
++++ b/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift
+@@ -62,6 +62,7 @@ extension ChatControllerImpl {
+                 }
+                 
+                 var (allowedReactions, _) = allowedReactionsAndStars
++                if UserDefaults.standard.bool(forKey: "extragram.reactions") { allowedReactions = nil }
+                 
+                 var actions = actions
+                 switch actions.content {
+diff --git a/submodules/TelegramUI/Sources/ChatControllerNode.swift b/submodules/TelegramUI/Sources/ChatControllerNode.swift
+index ea9b3ab..64d5338 100644
+--- a/submodules/TelegramUI/Sources/ChatControllerNode.swift
++++ b/submodules/TelegramUI/Sources/ChatControllerNode.swift
+@@ -9,6 +9,7 @@ import SideColumnLayout
+ import TelegramCore
+ import TelegramPresentationData
+ import TelegramUIPreferences
++import PeerInfoScreen
+ import TextFormat
+ import AccountContext
+ import TelegramNotices
+@@ -1255,6 +1256,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+         
+         self.textInputPanelNode?.sendMessage = { [weak self] in
+             if let self, let controller = self.controller {
++                if self.openExtraDraft() { return }
+                 if case .scheduledMessages = self.chatPresentationInterfaceState.subject, self.chatPresentationInterfaceState.editMessageState == nil {
+                     self.controllerInteraction.scheduleCurrentMessage(nil)
+                 } else {
+@@ -5498,6 +5500,27 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+         }
+     }
+     
++    private func openExtraDraft() -> Bool {
++        guard #available(iOS 15.0, *), let panel = self.textInputPanelNode else { return false }
++        let state = panel.inputTextState
++        let draft = state.inputText
++        guard draft.string == ".x" || draft.string.hasPrefix(".x ") else { return false }
++        let source = String(draft.string.dropFirst(3))
++        guard state.content.allMedia.isEmpty, self.chatPresentationInterfaceState.interfaceState.editMessage == nil else {
++            ExtraPanel.show(from: self.view.window?.rootViewController, text: source)
++            return true
++        }
++        ExtraPanel.show(from: self.view.window?.rootViewController, text: source, apply: { [weak self] value in
++            guard let self, let current = self.textInputPanelNode?.inputTextState,
++                  current.inputText.isEqual(to: draft), current.content.allMedia.isEmpty,
++                  self.chatPresentationInterfaceState.interfaceState.editMessage == nil else { return }
++            self.controller?.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
++                state.updatedInterfaceState { $0.withUpdatedEffectiveInputState(ChatTextInputState(inputText: NSAttributedString(string: value))) }
++            })
++        })
++        return true
++    }
++
+     func maybeSendEphemeralMessage(sendNormally: @escaping () -> Void) {
+         var isScheduledMessages = false
+         if case .scheduledMessages = self.chatPresentationInterfaceState.subject {
+@@ -5547,6 +5570,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
+         guard let textInputPanelNode = self.inputPanelNode as? ChatTextInputPanelNode else {
+             return
+         }
++        if self.openExtraDraft() { return }
+         self.historyNode.justSentTextMessage = true
+         
+         if let richTextInputNode = textInputPanelNode.richTextInputNode, richTextInputNode.isInputFirstResponder {
+diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
+index 43adb0d..7b0c7a8 100644
+--- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
++++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
+@@ -24,6 +24,7 @@ import AdUI
+ import TelegramNotices
+ import ReactionListContextMenuContent
+ import TelegramUIPreferences
++import PeerInfoScreen
+ import TranslateUI
+ import DebugSettingsUI
+ import ChatPresentationInterfaceState
+@@ -1470,6 +1471,30 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+                             }
+                             f(.default)
+                         })))
++                        if messages.count == 1, !message.text.isEmpty, !message.containsSecretMedia,
++                           !chatPresentationInterfaceState.myCopyProtectionEnabled,
++                           message.id.peerId.namespace != Namespaces.Peer.SecretChat,
++                           !message.attributes.contains(where: { $0 is RestrictedContentMessageAttribute }),
++                           !UserDefaults.standard.bool(forKey: "extragram.noMenu") {
++                            actions.append(.action(ContextMenuActionItem(text: "extragram", icon: { theme in
++                                return UIImage(systemName: "wand.and.stars")?.withTintColor(theme.actionSheet.primaryTextColor, renderingMode: .alwaysOriginal)
++                            }, action: { _, finish in
++                                finish(.default)
++                                Queue.mainQueue().after(0.35, {
++                                    if #available(iOS 15.0, *) {
++                                        var details: String?
++                                        if UserDefaults.standard.bool(forKey: "extragram.details") {
++                                            let date = Date(timeIntervalSince1970: TimeInterval(message.timestamp))
++                                            details = "ID \(message.id.id) · " + DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .medium)
++                                            if let author = message.author {
++                                                details = (details ?? "") + "\nID автора \(author.id.id._internalGetInt64Value())"
++                                            }
++                                        }
++                                        ExtraPanel.show(from: context.sharedContext.mainWindow?.viewController?.view.window?.rootViewController, text: message.text, details: details)
++                                    }
++                                })
++                            })))
++                        }
+                     }
+                 }
+                 
+diff --git a/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift b/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift
+index 65615fd..70b92de 100644
+--- a/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift
++++ b/submodules/TelegramUI/Sources/OverlayAudioPlayerControlsNode.swift
+@@ -231,6 +231,7 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+     
+     private var currentDuration: Double = 0.0
+     private var currentPosition: Double = 0.0
++    private let extraJump = UserDefaults.standard.integer(forKey: "extragram.jump")
+     
+     private var validLayout: (width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, bottomInset: CGFloat, maxHeight: CGFloat, savedMusic: Bool?)?
+     private var hasCompletedLayout = false
+@@ -308,7 +309,13 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+         self.playPauseIconNode = PlayPauseIconNode()
+         
+         self.backwardButton.icon = generateTintedImage(image: UIImage(bundleImageName: "GlobalMusicPlayer/Previous"), color: presentationData.theme.list.itemPrimaryTextColor)
++        if self.extraJump > 0 {
++            self.backwardButton.icon = UIImage(systemName: "gobackward.\(self.extraJump)", withConfiguration: UIImage.SymbolConfiguration(pointSize: 25, weight: .semibold))?.withTintColor(presentationData.theme.list.itemPrimaryTextColor, renderingMode: .alwaysOriginal)
++        }
+         self.forwardButton.icon = generateTintedImage(image: UIImage(bundleImageName: "GlobalMusicPlayer/Next"), color: presentationData.theme.list.itemPrimaryTextColor)
++        if self.extraJump > 0 {
++            self.forwardButton.icon = UIImage(systemName: "goforward.\(self.extraJump)", withConfiguration: UIImage.SymbolConfiguration(pointSize: 25, weight: .semibold))?.withTintColor(presentationData.theme.list.itemPrimaryTextColor, renderingMode: .alwaysOriginal)
++        }
+         
+         self.separatorNode = ASDisplayNode()
+         self.separatorNode.isLayerBacked = true
+@@ -557,9 +564,9 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+         
+         self.shareNode.accessibilityLabel = presentationData.strings.VoiceOver_MessageContextShare
+         self.shareNode.accessibilityTraits = [.button]
+-        self.backwardButton.accessibilityLabel = presentationData.strings.VoiceOver_Media_PreviousTrack
++        self.backwardButton.accessibilityLabel = self.extraJump > 0 ? "Назад на \(self.extraJump) с" : presentationData.strings.VoiceOver_Media_PreviousTrack
+         self.backwardButton.accessibilityTraits = [.button]
+-        self.forwardButton.accessibilityLabel = presentationData.strings.VoiceOver_Media_NextTrack
++        self.forwardButton.accessibilityLabel = self.extraJump > 0 ? "Вперёд на \(self.extraJump) с" : presentationData.strings.VoiceOver_Media_NextTrack
+         self.forwardButton.accessibilityTraits = [.button]
+         self.playPauseButton.accessibilityTraits = [.button]
+         self.orderButton.accessibilityLabel = presentationData.strings.VoiceOver_Media_PlaybackOrder
+@@ -752,7 +759,13 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+         self.leftDurationLabel.textColor = presentationData.theme.list.itemSecondaryTextColor
+         self.rightDurationLabel.textColor = presentationData.theme.list.itemSecondaryTextColor
+         self.backwardButton.icon = generateTintedImage(image: UIImage(bundleImageName: "GlobalMusicPlayer/Previous"), color: presentationData.theme.list.itemPrimaryTextColor)
++        if self.extraJump > 0 {
++            self.backwardButton.icon = UIImage(systemName: "gobackward.\(self.extraJump)", withConfiguration: UIImage.SymbolConfiguration(pointSize: 25, weight: .semibold))?.withTintColor(presentationData.theme.list.itemPrimaryTextColor, renderingMode: .alwaysOriginal)
++        }
+         self.forwardButton.icon = generateTintedImage(image: UIImage(bundleImageName: "GlobalMusicPlayer/Next"), color: presentationData.theme.list.itemPrimaryTextColor)
++        if self.extraJump > 0 {
++            self.forwardButton.icon = UIImage(systemName: "goforward.\(self.extraJump)", withConfiguration: UIImage.SymbolConfiguration(pointSize: 25, weight: .semibold))?.withTintColor(presentationData.theme.list.itemPrimaryTextColor, renderingMode: .alwaysOriginal)
++        }
+         self.scrubberAccessibilityNode.accessibilityLabel = presentationData.strings.VoiceOver_Gallery_PlaybackPosition
+         if let isPaused = self.currentIsPaused {
+             self.updatePlayPauseButton(paused: isPaused, animated: false)
+@@ -1142,10 +1155,18 @@ final class OverlayAudioPlayerControlsNode: ASDisplayNode {
+     }
+     
+     @objc func backwardPressed() {
++        if self.extraJump > 0, let status = self.currentPlaybackStatus, status.duration > 0 {
++            self.control?(.seek(min(status.duration, max(0.0, self.currentPosition - Double(self.extraJump)))))
++            return
++        }
+         self.control?(.previous)
+     }
+     
+     @objc func forwardPressed() {
++        if self.extraJump > 0, let status = self.currentPlaybackStatus, status.duration > 0 {
++            self.control?(.seek(min(status.duration, max(0.0, self.currentPosition + Double(self.extraJump)))))
++            return
++        }
+         self.control?(.next)
+     }
+     
