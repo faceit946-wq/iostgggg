@@ -8,8 +8,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: xcode-27
-    timeout-minutes: 180
+    runs-on: macos-26-intel
+    timeout-minutes: 300
     steps:
       - name: Check out build files
         uses: actions/checkout@v4
@@ -22,8 +22,13 @@ jobs:
           repository: TelegramMessenger/Telegram-iOS
           ref: 4334a025cfdfcbf10ed5d98d5f07914797e7c19f
           path: telegram-ios
-          submodules: recursive
           persist-credentials: false
+
+      - name: Fetch pinned submodules
+        working-directory: telegram-ios
+        run: |
+          git submodule update --init --recursive --depth 1 --jobs 4
+          df -h .
 
       - name: Configure personal build
         working-directory: telegram-ios
@@ -67,20 +72,22 @@ jobs:
           build --//Telegram:disableExtensions
           build --features=disable_legacy_signing
           build --@build_bazel_rules_swift//swift:copt=-DGRAPHITE_PERSONAL_BUILD
-          build --jobs=2
+          build --jobs=4
           BAZEL
 
           xcode_version="$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')"
-          sudo xcode-select --switch "/Applications/Xcode_${xcode_version}.app/Contents/Developer"
+          if test -d "/Applications/Xcode_${xcode_version}.app"; then
+            sudo xcode-select --switch "/Applications/Xcode_${xcode_version}.app/Contents/Developer"
+          fi
           xcodebuild -version
-          xcodebuild -downloadComponent MetalToolchain
+          xcrun --sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
           xcrun --sdk iphoneos metal --version
           df -h .
 
       - name: Build ARM64 iPhone app
         working-directory: telegram-ios
         run: |
-          python3 -u build-system/Make/Make.py build \
+          python3 -u build-system/Make/Make.py --overrideXcodeVersion build \
             --configurationPath="$RUNNER_TEMP/graphite-config.json" \
             --xcodeManagedCodesigning \
             --configuration=release_arm64 \

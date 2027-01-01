@@ -73,6 +73,7 @@ private struct ExtraSettings: View {
                 Flag("lines", "Убрать разделители")
                 Flag("dates", "Скрыть время в списке")
                 Flag("mute", "Скрыть значок без звука")
+                Flag("square", "Скруглённые квадратные аватары")
             }
             Section("Профиль и настройки") {
                 Flag("ids", "Показывать ID в профиле")
@@ -87,6 +88,9 @@ private struct ExtraSettings: View {
                 Flag("short", "Короткий свайп для ответа")
                 Flag("double", "Отключить реакцию двойным тапом")
                 Flag("reactions", "Скрыть реакции в меню")
+                Flag("share", "Скрыть боковую кнопку пересылки")
+                Flag("seconds", "Показывать секунды в сообщениях")
+                Flag("small", "Компактные стикеры")
                 Flag("details", "Показывать данные сообщения")
                 Flag("noMenu", "Скрыть extragram в меню сообщения")
             }
@@ -198,6 +202,8 @@ private struct Workbench: View {
     @State private var result: String?
     @State private var error = ""
     @State private var copied = false
+    @State private var search = ""
+    @State private var argument = ""
 
     var body: some View {
         Form {
@@ -225,15 +231,23 @@ private struct Workbench: View {
                 }
             }
             Section("Запустить плагин") {
-                ForEach(library.enabled.filter { p in !safe || ExtraPlugin.builtins.contains(where: { $0.id == p.id }) }) { plugin in
-                    Button(plugin.name) {
+                TextField("Поиск по названию или ID", text: $search)
+                TextField("Параметр плагина (необязательно)", text: $argument)
+                    .textInputAutocapitalization(.never)
+                ForEach(library.available(safe: safe, query: search)) { plugin in
+                    Button {
                         busy = true
                         copied = false
                         error = ""
                         result = nil
-                        plugin.perform(input) { outcome in
+                        plugin.perform(input, argument: argument) { outcome in
                             busy = false
                             do { result = try outcome.get() } catch { self.error = error.localizedDescription }
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: plugin.name)
+                            Text(verbatim: plugin.description).font(.caption).foregroundColor(.secondary)
                         }
                     }.disabled(busy)
                 }

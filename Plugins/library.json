@@ -103,5 +103,68 @@
     "name": "Сортировка строк",
     "description": "Сортирует список по алфавиту.",
     "script": "return text.split('\\n').sort((a,b)=>a.localeCompare(b,'ru')).join('\\n');"
+  },
+  {
+    "api": 1,
+    "id": "math",
+    "name": "Калькулятор",
+    "description": "Скобки, дроби и четыре действия. Например, (12 + 3) × 4.",
+    "script": "let s = text.trim().replace(/,/g,'.').replace(/×/g,'*').replace(/÷/g,'/'), i=0;\nif (s.length>256) return 'Слишком длинное выражение';\nfunction spaces(){while(i<s.length && /\\s/.test(s[i])) i++}\nfunction factor(){\n  spaces(); const c=s[i];\n  if(c==='+'||c==='-'){i++;return (c==='-'?-1:1)*factor()}\n  if(c==='('){i++;const v=sum();spaces();if(s[i++]!==')') throw Error();return v}\n  const n=s.slice(i).match(/^(?:\\d+(?:\\.\\d*)?|\\.\\d+)/);\n  if(!n) throw Error(); i+=n[0].length;return Number(n[0])\n}\nfunction product(){let x=factor();spaces();while(s[i]==='*'||s[i]==='/'){const op=s[i++],y=factor();x=op==='*'?x*y:x/y;spaces()}return x}\nfunction sum(){let x=product();spaces();while(s[i]==='+'||s[i]==='-'){const op=s[i++],y=product();x=op==='+'?x+y:x-y;spaces()}return x}\ntry{const n=sum(); if(i===s.length && isFinite(n)) return String(Number(n.toPrecision(14)))}catch{}\nreturn 'Проверьте выражение';"
+  },
+  {
+    "api": 1,
+    "id": "units",
+    "name": "Единицы измерения",
+    "description": "Примеры ввода — 5 mi, 10 км, 86 F, 30 C, 6 ft, 10 lb.",
+    "script": "const u=text.trim().toLowerCase().replace(',','.').match(/^(-?[\\d.]+)\\s*°?([a-zа-я]+)$/);\nconst table={mi:[1.609344,0,'км'],km:[1/1.609344,0,'mi'],м:[1/0.3048,0,'ft'],ft:[0.3048,0,'м'],lb:[0.45359237,0,'кг'],kg:[1/0.45359237,0,'lb'],in:[2.54,0,'см'],cm:[1/2.54,0,'in'],f:[5/9,-32*5/9,'°C'],c:[1.8,32,'°F']};\nconst unit=u&&({км:'km',m:'м',кг:'kg',см:'cm',с:'c'}[u[2]]||u[2]);\nif(!u||!Array.isArray(table[unit])||!isFinite(+u[1]))return 'Нужны число и единица';\nconst [factor,shift,out]=table[unit];return Number((Number(u[1])*factor+shift).toFixed(4))+' '+out;"
+  },
+  {
+    "api": 1,
+    "id": "zone",
+    "name": "Часовые пояса",
+    "description": "Введите дату с часовым поясом ISO 8601. Параметр — город, например Europe/Moscow.",
+    "script": "const date=new Date(text.trim());\nif(!isFinite(date.getTime()))return 'Пример ввода — 2026-03-04T12:00:00Z';\nreturn new Intl.DateTimeFormat('ru-RU',{timeZone:arg.trim()||'Europe/Moscow',dateStyle:'long',timeStyle:'short'}).format(date);"
+  },
+  {
+    "api": 1,
+    "id": "replace",
+    "name": "Найти и заменить",
+    "description": "Параметр — старый текст → новый текст. Поиск буквальный.",
+    "script": "const parts=arg.split(' → ');return parts.length===2 && parts[0]?text.split(parts[0]).join(parts[1]):'Укажите замену через →';"
+  },
+  {
+    "api": 1,
+    "id": "sign",
+    "name": "Подпись",
+    "description": "Добавляет внизу текста подпись из параметра.",
+    "script": "return arg?text.trimEnd()+'\\n\\n'+arg:text;"
+  },
+  {
+    "api": 1,
+    "id": "rate",
+    "name": "Пересчёт по курсу",
+    "description": "Укажите сумму в тексте и свой курс в параметре. Интернет не нужен.",
+    "script": "const n=Number(text.replace(',','.')), k=Number(arg.replace(',','.'));return text.trim() && k>0 && isFinite(n*k)?(n*k).toFixed(2):'Проверьте сумму и курс';"
+  },
+  {
+    "api": 1,
+    "id": "tags",
+    "name": "Ники и хэштеги",
+    "description": "Уникальные @имена и #метки в порядке появления.",
+    "script": "return [...new Set(text.match(/(?:^|[\\s(])[@#][\\wа-яё]+/giu)?.map(v=>v.replace(/^[\\s(]/,''))||[])].join('\\n');"
+  },
+  {
+    "api": 1,
+    "id": "unquote",
+    "name": "Удалить цитирование",
+    "description": "Снимает один уровень префиксов > в строках.",
+    "script": "return text.replace(/^> ?/gm,'');"
+  },
+  {
+    "api": 1,
+    "id": "reverse",
+    "name": "Обратный порядок",
+    "description": "Переворачивает порядок строк списка.",
+    "script": "return text.split('\\n').reverse().join('\\n');"
   }
 ]

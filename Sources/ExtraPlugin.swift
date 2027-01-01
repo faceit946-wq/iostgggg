@@ -32,20 +32,20 @@ struct ExtraPlugin: Codable, Identifiable {
         }
     }
 
-    func run(_ text: String) throws -> String {
-        guard text.utf16.count <= 32768 else { throw Issue.long }
+    func run(_ text: String, argument: String = "") throws -> String {
+        guard text.utf16.count <= 32768, argument.utf16.count <= 1024 else { throw Issue.long }
         // A fresh context per invocation, with no native objects or network bindings.
         guard let context = JSContext(),
-              let fn = context.evaluateScript("(function(text) { 'use strict';\n" + script + "\n})"),
+              let fn = context.evaluateScript("(function(text, arg) { 'use strict';\n" + script + "\n})"),
               context.exception == nil,
-              let value = fn.call(withArguments: [text]), context.exception == nil,
+              let value = fn.call(withArguments: [text, argument]), context.exception == nil,
               value.isString, let output = value.toString() else { throw Issue.failed }
         guard output.utf16.count <= 32768 else { throw Issue.long }
         return output
     }
 
     private static let slot = DispatchSemaphore(value: 1)
-    func perform(_ text: String, completion: @escaping (Result<String, Error>) -> Void) {
+    func perform(_ text: String, argument: String, completion: @escaping (Result<String, Error>) -> Void) {
         guard Self.slot.wait(timeout: .now()) == .success else {
             completion(.failure(Issue.busy))
             return
@@ -54,7 +54,7 @@ struct ExtraPlugin: Codable, Identifiable {
         let timeout = DispatchWorkItem { completion(.failure(Issue.busy)) }
         DispatchQueue.main.asyncAfter(deadline: deadline, execute: timeout)
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try self.run(text) }
+            let result = Result { try self.run(text, argument: argument) }
             Self.slot.signal()
             DispatchQueue.main.async {
                 guard DispatchTime.now() < deadline else { return }
@@ -73,6 +73,12 @@ final class ExtraLibrary: ObservableObject {
     @Published private(set) var disabled: Set<String>
     var all: [ExtraPlugin] { ExtraPlugin.builtins + added }
     var enabled: [ExtraPlugin] { all.filter { !disabled.contains($0.id) } }
+
+    func available(safe: Bool, query: String) -> [ExtraPlugin] {
+        let plugins = safe ? ExtraPlugin.builtins : all
+        return plugins.filter { !disabled.contains($0.id) &&
+            (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || $0.id.contains(query.lowercased())) }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
