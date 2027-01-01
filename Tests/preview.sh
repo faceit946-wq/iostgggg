@@ -23,8 +23,14 @@ PLIST
 codesign --force --sign - "$app"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
-for screen in settings library message; do
+for screen in message settings library; do
   xcrun simctl launch --terminate-running-process "$device" org.extragram.cipreview "$screen"
-  sleep 5
-  xcrun simctl io "$device" screenshot "$RUNNER_TEMP/screens/$screen.png"
+  shot="$RUNNER_TEMP/screens/$screen.png"
+  # shortcut: a blank frame on this iPhone 17 is 75 KB, use UI assertions for other devices.
+  for attempt in {1..12}; do
+    sleep 5
+    xcrun simctl io "$device" screenshot "$shot"
+    if [ "$(stat -f %z "$shot")" -gt 120000 ]; then break; fi
+  done
+  test "$(stat -f %z "$shot")" -gt 120000
 done
