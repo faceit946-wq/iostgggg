@@ -25,3 +25,10 @@ jobs:
           cp Icon/Plane.svg "$RUNNER_TEMP/Telegram.icon/Assets/"
           cp Icon/icon.json "$RUNNER_TEMP/Telegram.icon/"
           xcrun actool "$RUNNER_TEMP/Telegram.icon" --platform iphoneos --minimum-deployment-target 15.0 --app-icon Telegram --target-device iphone --target-device ipad --compile "$RUNNER_TEMP/icons" --output-partial-info-plist "$RUNNER_TEMP/icons.plist"
+      - name: Capture the preferences, library and message tools on a clean iPhone simulator
+        run: bash Tests/preview.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extragram-preview
+          path: ${{ runner.temp }}/screens/
+          retention-days: 3
