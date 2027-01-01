@@ -1,0 +1,7 @@
+{
+  "api": 1,
+  "id": "list",
+  "name": "Чек-лист",
+  "description": "Добавляет квадратик к каждой строке списка.",
+  "script": "return text.split('\\n').map(s => s.trim() && !s.startsWith('☐ ') ? '☐ ' + s.trim() : s).join('\\n');"
+}

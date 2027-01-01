@@ -1,0 +1,107 @@
+[
+  {
+    "api": 1,
+    "id": "clean",
+    "name": "Чистая ссылка",
+    "description": "Удаляет метки рекламных кампаний из ссылок.",
+    "script": "return text.replace(/https?:\\/\\/[^\\s?#]+\\?[^\\s#]*/gi, url => {\n  const pos = url.indexOf('?');\n  const keep = url.slice(pos+1).split('&').filter(pair => !/^(?:utm_\\w+|fbclid|gclid|yclid|igshid|mc_cid|mc_eid)=/i.test(pair));\n  return url.slice(0,pos) + (keep.length ? '?' + keep.join('&') : '');\n});"
+  },
+  {
+    "api": 1,
+    "id": "stats",
+    "name": "Статистика",
+    "description": "Слова, строки, символы и время чтения.",
+    "script": "const n = (text.match(/\\S+/gu)||[]).length;\nreturn ['Слов — '+n,'Строк — '+(text ? text.split('\\n').length : 0),'Символов — '+Array.from(text).length,'Чтение — '+Math.ceil(n/200)+' мин'].join('\\n');"
+  },
+  {
+    "api": 1,
+    "id": "layout",
+    "name": "Сменить раскладку",
+    "description": "Исправляет текст, набранный в другой раскладке.",
+    "script": "const a=\"qwertyuiop[]asdfghjkl;'zxcvbnm,.\", b=\"йцукенгшщзхъфывапролджэячсмитьбю\";\nconst [from,to]=/[а-я]/i.test(text)?[b,a]:[a,b];\nreturn Array.from(text,c=>{let i=from.indexOf(c.toLowerCase());return i<0?c:(c!==c.toLowerCase()?to[i].toUpperCase():to[i])}).join('');"
+  },
+  {
+    "api": 1,
+    "id": "translit",
+    "name": "Транслит",
+    "description": "Кириллица → латиница.",
+    "script": "const chars=\"абвгдеёжзийклмнопрстуфхцчшщъыьэюя\", latin=\"a b v g d e yo zh z i y k l m n o p r s t u f kh ts ch sh shch - y - e yu ya\".split(\" \");\nreturn text.replace(/[а-яё]/gi,c=>{let x=latin[chars.indexOf(c.toLowerCase())];return x==='-'?'':c===c.toLowerCase()?x:x[0].toUpperCase()+x.slice(1)});"
+  },
+  {
+    "api": 1,
+    "id": "links",
+    "name": "Собрать ссылки",
+    "description": "Извлекает уникальные ссылки из сообщения.",
+    "script": "return [...new Set(text.match(/https?:\\/\\/[^\\s<>\"«»]+/gi)||[])].join('\\n');"
+  },
+  {
+    "api": 1,
+    "id": "tidy",
+    "name": "Очистить текст",
+    "description": "Убирает невидимые пробелы, лишние отступы и пустые строки.",
+    "script": "return text.replace(/[\\u200B\\uFEFF\\u00AD]/g,'').split('\\n').map(s=>s.trim().replace(/[ \\t]+/g,' ')).join('\\n').replace(/\\n{3,}/g,'\\n\\n').trim();"
+  },
+  {
+    "api": 1,
+    "id": "quote",
+    "name": "Цитата",
+    "description": "Отмечает строки знаком цитаты.",
+    "script": "return text.split('\\n').map(x=>'> '+x).join('\\n');"
+  },
+  {
+    "api": 1,
+    "id": "upper",
+    "name": "Прописные",
+    "description": "Верхний регистр.",
+    "script": "return text.toUpperCase();"
+  },
+  {
+    "api": 1,
+    "id": "lower",
+    "name": "Строчные",
+    "description": "Нижний регистр.",
+    "script": "return text.toLowerCase();"
+  },
+  {
+    "api": 1,
+    "id": "uniq",
+    "name": "Убрать повторы",
+    "description": "Оставляет первое вхождение каждой строки.",
+    "script": "return [...new Set(text.split('\\n'))].join('\\n');"
+  },
+  {
+    "api": 1,
+    "id": "number",
+    "name": "Нумерация",
+    "description": "Нумерует непустые строки.",
+    "script": "return text.split('\\n').filter(s=>s.trim()).map((s,i)=>(i+1)+'. '+s).join('\\n');"
+  },
+  {
+    "api": 1,
+    "id": "time",
+    "name": "Время по UNIX",
+    "description": "Показывает местное время для метки в секундах или миллисекундах.",
+    "script": "const s=text.trim();if(!/^\\d{10}(\\d{3})?$/.test(s)) return 'Введите 10 или 13 цифр';return new Date(Number(s)*(s.length===10?1000:1)).toLocaleString('ru-RU');"
+  },
+  {
+    "api": 1,
+    "id": "unzalgo",
+    "name": "Фильтр Zalgo",
+    "description": "Удаляет лишние комбинируемые диакритические знаки.",
+    "script": "return text.normalize('NFC').replace(/[\\u0300-\\u036f]{2,}/g,'');"
+  },
+  {
+    "api": 1,
+    "id": "spoiler",
+    "name": "Скрыть цифры",
+    "description": "Маскирует числа перед пересылкой текста.",
+    "script": "return text.replace(/\\d/g,'•');"
+  },
+  {
+    "api": 1,
+    "id": "sort",
+    "name": "Сортировка строк",
+    "description": "Сортирует список по алфавиту.",
+    "script": "return text.split('\\n').sort((a,b)=>a.localeCompare(b,'ru')).join('\\n');"
+  }
+]

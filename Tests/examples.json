@@ -1,0 +1,62 @@
+{
+  "clean": [
+    "https://t.me/a?utm_source=b&start=1#c",
+    "https://t.me/a?start=1#c"
+  ],
+  "stats": [
+    "Я тут",
+    "Слов — 2\nСтрок — 1\nСимволов — 5\nЧтение — 1 мин"
+  ],
+  "layout": [
+    "Ghbdtn",
+    "Привет"
+  ],
+  "translit": [
+    "Привет",
+    "Privet"
+  ],
+  "links": [
+    "a https://t.me/x https://t.me/x",
+    "https://t.me/x"
+  ],
+  "tidy": [
+    "  привет   тут ",
+    "привет тут"
+  ],
+  "quote": [
+    "а\nб",
+    "> а\n> б"
+  ],
+  "upper": [
+    "да",
+    "ДА"
+  ],
+  "lower": [
+    "ДА",
+    "да"
+  ],
+  "uniq": [
+    "a\na\nb",
+    "a\nb"
+  ],
+  "number": [
+    "A\nB",
+    "1. A\n2. B"
+  ],
+  "time": [
+    "1",
+    "Введите 10 или 13 цифр"
+  ],
+  "unzalgo": [
+    "б̀́",
+    "б"
+  ],
+  "spoiler": [
+    "id 123",
+    "id •••"
+  ],
+  "sort": [
+    "я\nа",
+    "а\nя"
+  ]
+}

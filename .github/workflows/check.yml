@@ -1,0 +1,26 @@
+name: extragram iOS checks
+on:
+  push:
+    branches: [extragram]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          xcodebuild -version
+          ls /Applications | grep Xcode
+          python3 prepare.py "$RUNNER_TEMP/extra" --standalone
+          swiftc "$RUNNER_TEMP/extra/ExtraPlugin.swift" "$RUNNER_TEMP/extra/ExtraBuiltins.swift" Tests/main.swift -o "$RUNNER_TEMP/test"
+          "$RUNNER_TEMP/test"
+      - run: |
+          xcrun --sdk iphoneos swiftc -typecheck -warnings-as-errors -target arm64-apple-ios15.0 "$RUNNER_TEMP"/extra/*.swift
+          mkdir -p "$RUNNER_TEMP/Telegram.icon/Assets" "$RUNNER_TEMP/icons"
+          cp Icon/Plane.svg "$RUNNER_TEMP/Telegram.icon/Assets/"
+          cp Icon/icon.json "$RUNNER_TEMP/Telegram.icon/"
+          xcrun actool "$RUNNER_TEMP/Telegram.icon" --platform iphoneos --minimum-deployment-target 15.0 --app-icon Telegram --target-device iphone --target-device ipad --compile "$RUNNER_TEMP/icons" --output-partial-info-plist "$RUNNER_TEMP/icons.plist"
