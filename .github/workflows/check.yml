@@ -2,6 +2,7 @@ name: extragram iOS checks
 on:
   push:
     branches: [extragram]
+    paths-ignore: ['README.md', '.github/workflows/build.yml', 'codemagic.yaml']
 permissions:
   contents: read
 jobs:
